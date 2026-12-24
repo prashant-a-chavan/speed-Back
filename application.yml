@@ -39,6 +39,10 @@ management:
         include: 'togglz'
 
 speedback:
+  agent:
+    enabled: ${SPEEDBACK_AGENT_ENABLED:false}
+    api-key: ${GEMINI_API_KEY:}
+    model: ${GEMINI_MODEL:gemini-3.5-flash-lite}
   slots:
     count: 3
     duration-minutes: 15
@@ -50,4 +54,3 @@ security:
   jwt:
     secret: ${JWT_SECRET:change-this-jwt-secret-to-a-long-random-value-before-production-1234567890}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000}
-
