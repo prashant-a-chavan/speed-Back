@@ -2,6 +2,7 @@ package com.project.speedback.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -135,6 +136,21 @@ class AvailabilityToolsTest {
         .thenReturn(List.of(TeamMember.builder().id(2L).name(name).build()));
     when(bookingRepository.findBusySlotsForMembers(List.of(1L, 2L))).thenReturn(Set.of());
     assertEquals(List.of(1, 2, 3), tools.findCommonFreeSlots(name).slotNumbers());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"Riju", "Alice"})
+  void shouldRejectRepeatedOrDifferentTeammateInvocation(String secondName) {
+    tools = toolsFor("Find slots for Riju and Alice.");
+    knownTeammate();
+    when(bookingRepository.findBusySlotsForMembers(List.of(1L, 2L))).thenReturn(Set.of());
+    CommonFreeSlots result = tools.findCommonFreeSlots("Riju");
+    assertEquals(result, tools.verifiedSlots());
+    ResponseStatusException exception =
+        assertThrows(ResponseStatusException.class, () -> tools.findCommonFreeSlots(secondName));
+    assertEquals(HttpStatus.BAD_REQUEST, exception.getStatusCode());
+    verify(bookingRepository).findBusySlotsForMembers(List.of(1L, 2L));
+    verify(teamMemberRepository, never()).findByName("Alice");
   }
 
   private void knownTeammate() {

@@ -24,6 +24,8 @@ public class AvailabilityTools {
   private final TeamMemberRepository teamMemberRepository;
   private final Long memberId;
   private final String message;
+  private boolean invoked;
+  private CommonFreeSlots verifiedSlots;
 
   public AvailabilityTools(
       BookingRepository bookingRepository,
@@ -43,11 +45,16 @@ public class AvailabilityTools {
           + " message. The name must exactly match the full, case-sensitive displayed name in"
           + " the database. Returns slot numbers and duration in minutes. An empty list means"
           + " no common availability. Read-only: this tool cannot create or cancel bookings.")
-  public CommonFreeSlots findCommonFreeSlots(
+  public synchronized CommonFreeSlots findCommonFreeSlots(
       @P("The teammate's exact displayed name copied verbatim from the user message")
           String teammateName) {
     log.info("Availability tool started: tool=findCommonFreeSlots");
     try {
+      if (invoked) {
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST, "Ask about exactly one teammate once per message.");
+      }
+      invoked = true;
       TeamMember teammate = resolveTeammate(teammateName);
 
       List<Integer> slots = freeSlots(teammate.getId());
@@ -55,7 +62,9 @@ public class AvailabilityTools {
           "Availability tool completed: freeSlotCount={}, durationMinutes={}",
           slots.size(),
           slotConfiguration.getDurationMinutes());
-      return new CommonFreeSlots(slots, slotConfiguration.getDurationMinutes());
+      verifiedSlots =
+          new CommonFreeSlots(List.copyOf(slots), slotConfiguration.getDurationMinutes());
+      return verifiedSlots;
     } catch (ResponseStatusException ex) {
       log.warn(
           "Availability tool rejected: status={}, reason={}",
@@ -63,6 +72,10 @@ public class AvailabilityTools {
           ex.getReason());
       throw ex;
     }
+  }
+
+  synchronized CommonFreeSlots verifiedSlots() {
+    return verifiedSlots;
   }
 
   private TeamMember resolveTeammate(String teammateName) {

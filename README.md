@@ -149,7 +149,7 @@ than guessed, and you cannot select yourself as the teammate.
 Example response (actual slots depend on current bookings):
 
 ```json
-{"reply":"You are both available in slot 3."}
+{"reply":"You are both available in slot 3 (15 minutes each)."}
 ```
 
 ### Following the agent in backend logs
@@ -169,6 +169,7 @@ calls remain visible if a later tool or model call fails.
 
 These counts are not a billing estimate or a separate thinking/cached-token
 breakdown. Prompts, replies, names, API keys, and thinking content are not logged.
+Final replies are logged only by length.
 Chat completion reports success/failure and total elapsed time, and the API
 response remains `{ "reply": "..." }`.
 
@@ -191,7 +192,28 @@ response remains `{ "reply": "..." }`.
    instead of being sent to the model.
 4. Java excludes slots where either participant is a booker **or** a bookie,
    using slot numbers from 1 through the configured `speedback.slots.count`.
-5. The model explains the tool result; the endpoint returns it as `reply`.
+5. Java formats the verified tool result as a plain-text `reply`, not the model's
+   final wording. Without a tool result, only the three exact clarification or
+   refusal messages listed in the system prompt are accepted.
+
+### Prompt injection and output guardrails
+
+The system prompt treats user text and tool results as untrusted data and addresses
+role spoofing, instruction overrides, encoded/translated jailbreaks, fake tool
+results, prompt extraction, impersonation, and requests for booking actions.
+Prompt instructions are defense in depth, not a guarantee that a model will obey.
+
+Java formats availability replies only from verified tool slot numbers and
+duration. Model-supplied text, names, links, HTML, and instructions are not included
+in those replies. No-tool replies must exactly match approved clarification/refusal
+strings; unexpected or empty output returns 502 and is logged by rejection category,
+not content. The tool permits at most one invocation per request, including parallel
+calls and retries; further calls return 400 before another teammate lookup.
+Authentication, exact-name validation, and read-only access remain enforced in Java.
+
+Clients should render `reply` as plain text. These controls constrain output and
+data disclosure; they do not detect every injection or guarantee correct intent
+classification by the model.
 
 The tool accepts a model-extracted name, never a model-controlled user ID. Each
 request binds the authenticated user in Java; the database resolves the exact
@@ -203,13 +225,14 @@ people's bookings. Avoid putting sensitive information in messages.
 This version is backend-only and stateless: there is no chat history, memory,
 vector database, or booking. Use Swagger or curl before adding a UI.
 Availability is a snapshot, not a reservation; existing booking validation still
-applies when booking through the normal application. Model wording and tool
-selection are probabilistic; the assistant is not an authoritative booking engine.
+applies when booking through the normal application. Tool selection is probabilistic;
+successful availability wording is deterministic. The assistant is not an
+authoritative booking engine.
 
 The endpoint requires the same JWT authentication as other protected APIs.
 Invalid input, self-selection, or duplicate names return 400, an unknown exact
 teammate name returns 404, a missing team identity 403,
-a disabled agent 503, and provider failures/empty replies 502.
+a disabled agent 503, and provider failures/invalid or empty replies 502.
 Errors raised with an HTTP status return an `error` field directly as JSON,
 avoiding a second, unauthenticated error dispatch that could mask the status as 401.
 

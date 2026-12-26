@@ -3,6 +3,7 @@ package com.project.speedback.service;
 import com.project.speedback.config.SlotConfiguration;
 import com.project.speedback.dto.AgentChatRequest;
 import com.project.speedback.dto.AgentChatResponse;
+import com.project.speedback.dto.CommonFreeSlots;
 import com.project.speedback.entity.TeamMember;
 import com.project.speedback.repository.BookingRepository;
 import com.project.speedback.repository.TeamMemberRepository;
@@ -13,7 +14,9 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.Result;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,6 +29,12 @@ import org.springframework.web.server.ResponseStatusException;
 @Slf4j
 @Service
 public class AvailabilityAgentService {
+
+  private static final Set<String> SAFE_NO_TOOL_REPLIES =
+      Set.of(
+          "Please mention one teammate's exact displayed name.",
+          "Please ask about only one teammate at a time.",
+          "I can only find common free slots; I cannot book, cancel, or change bookings.");
 
   private final ObjectProvider<ChatModel> chatModelProvider;
   private final TeamMemberRepository teamMemberRepository;
@@ -121,8 +130,19 @@ public class AvailabilityAgentService {
           usage == null ? null : usage.inputTokenCount(),
           usage == null ? null : usage.outputTokenCount(),
           usage == null ? null : usage.totalTokenCount());
-      reply = result.content();
-      log.info("Availability assistant response: {}", reply);
+      CommonFreeSlots verifiedSlots = tools.verifiedSlots();
+      if (verifiedSlots != null) {
+        reply = formatAvailability(verifiedSlots);
+      } else {
+        reply = result.content();
+        if (!StringUtils.hasText(reply)) {
+          throw rejectedOutput(requestId, "empty_reply");
+        }
+        if (!SAFE_NO_TOOL_REPLIES.contains(reply)) {
+          throw rejectedOutput(requestId, "unverified_reply");
+        }
+      }
+      log.info("Availability assistant response accepted: replyLength={}", reply.length());
     } catch (LangChain4jException ex) {
       log.warn(
           "Availability agent provider request failed: requestId={}, errorType={}",
@@ -133,11 +153,26 @@ public class AvailabilityAgentService {
           "The AI provider could not complete the request. Try again later.");
     }
 
-    if (!StringUtils.hasText(reply)) {
-      log.warn("Availability agent provider returned an empty reply: requestId={}", requestId);
-      throw new ResponseStatusException(
-          HttpStatus.BAD_GATEWAY, "The AI provider returned no reply.");
-    }
     return new AgentChatResponse(reply);
+  }
+
+  private String formatAvailability(CommonFreeSlots slots) {
+    if (slots.slotNumbers().isEmpty()) {
+      return "There are no common free slots.";
+    }
+    String numbers =
+        slots.slotNumbers().stream().map(String::valueOf).collect(Collectors.joining(", "));
+    return "You are both available in "
+        + (slots.slotNumbers().size() == 1 ? "slot " : "slots ")
+        + numbers
+        + " ("
+        + slots.durationMinutes()
+        + " minutes each).";
+  }
+
+  private ResponseStatusException rejectedOutput(String requestId, String reason) {
+    log.warn("Availability output rejected: requestId={}, reason={}", requestId, reason);
+    return new ResponseStatusException(
+        HttpStatus.BAD_GATEWAY, "The AI provider returned an invalid availability response.");
   }
 }
